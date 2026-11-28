@@ -1,14 +1,18 @@
-"""Run the world inspection, route planner, audit and bounded Phase 1–2 benchmark."""
+"""Run world inspection, planning, adversarial search and simulation."""
 
 import argparse
 from dataclasses import asdict
 import json
+from math import isfinite
 import sys
 
+from src.adversarial.game import BLOCKER_WEIGHTS, WEIGHT_CANDIDATES
+from src.evaluation.phase3 import game_metrics, pilot_games, pruning_pilot
 from src.evaluation.smoke import checked_record, input_hashes, smoke_benchmark, twist_record
 from src.evaluation.stamping import output_label
 from src.planning.heuristic import HEURISTICS, consistency_audit
 from src.planning.search import ALGORITHMS, Limits, PlanOptions, plan
+from src.simulation.episode import SimulationConfig, simulate
 from src.world.model import ROOT, TERRAINS, TwistSettings, load_official, terrain_counts
 
 
@@ -16,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--development", action="store_true", help="allow unstamped output for diagnostics")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("world", "plan"):
+    for name in ("world", "plan", "adversarial", "simulate", "pilots"):
         command = commands.add_parser(name)
         command.add_argument("--no-tunnel", action="store_true")
         command.add_argument("--no-wind", action="store_true")
@@ -35,11 +39,28 @@ def main():
     planner.add_argument("--seconds", type=float, default=2)
     planner.add_argument("--max-bytes", type=int)
     planner.add_argument("--depth", type=int)
+    commands.choices["adversarial"].add_argument("--seconds", type=float, default=5)
+    for name in ("simulate", "pilots"):
+        command = commands.choices[name]
+        command.add_argument("--seed", type=int, default=0)
+        command.add_argument("--player-depth", type=int, default=3)
+        command.add_argument("--rival-depth", type=int, default=5)
+        command.add_argument("--turns", type=int, default=200)
+        command.add_argument("--game-seconds", type=float, default=30)
+        command.add_argument("--search-seconds", type=float, default=5)
+        command.add_argument("--planner-seconds", type=float, default=2)
+        command.add_argument("--planner", choices=ALGORITHMS, default="astar")
+        command.add_argument("--first-stop", type=int)
+        command.add_argument("--avoid", choices=TERRAINS, action="append", default=[])
+    simulation = commands.choices["simulate"]
+    simulation.add_argument("--slip", type=float, default=.20)
+    simulation.add_argument("--no-blocker", action="store_true")
+    simulation.add_argument("--weights", choices=WEIGHT_CANDIDATES, default="default")
     args = parser.parse_args()
 
     try:
         label = output_label(args.development)
-        if args.command in ("world", "plan"):
+        if args.command in ("world", "plan", "adversarial", "simulate", "pilots"):
             settings = TwistSettings(
                 tunnel_enabled=not args.no_tunnel, wind_enabled=not args.no_wind,
                 fragile_enabled=not args.no_fragile, fragile_stop=args.fragile_stop,
@@ -75,17 +96,58 @@ def main():
             "instance_id": metadata["instance_id"], "input_sha256": input_hashes(),
             "audits": [{"twists": twist_record(w), **consistency_audit(w)} for w in (world, disabled)],
         }
-    else:
+    elif args.command == "benchmark":
         report = smoke_benchmark(world, metadata)
+    else:
+        report = {"instance_id": metadata["instance_id"], "input_sha256": input_hashes(),
+                  "twists": twist_record(world), "blocker_weights": BLOCKER_WEIGHTS}
+        if args.command == "adversarial":
+            if not isfinite(args.seconds) or args.seconds < 0:
+                parser.error("Adversarial seconds must be finite and nonnegative")
+            report["roots"] = pruning_pilot(world, args.seconds)
+        else:
+            config = SimulationConfig(
+                seed=args.seed, slip_probability=getattr(args, "slip", .20),
+                blocker=not getattr(args, "no_blocker", False), player_depth=args.player_depth,
+                rival_depth=args.rival_depth, player_turns=args.turns,
+                game_seconds=args.game_seconds, search_seconds=args.search_seconds,
+                planner=args.planner, planner_limits=Limits(args.planner_seconds),
+                options=PlanOptions(args.first_stop, tuple(args.avoid)),
+                player_weights=WEIGHT_CANDIDATES[getattr(args, "weights", "default")],
+            )
+            if args.command == "pilots":
+                report.update(pilot_games(world, config))
+            else:
+                result = simulate(world, config)
+                report.update(result=result, metrics=game_metrics(result))
 
     report = {"output_label": label, **report}
-    if args.command in ("audit", "benchmark"):
+    if args.command in ("audit", "benchmark", "adversarial", "simulate", "pilots"):
         output = ROOT / "experiments" / "output"
         output.mkdir(parents=True, exist_ok=True)
         kind = "development" if args.development else "assessed"
         path = output / f"{args.command}_{kind}.json"
         path.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
         summary = f"{label}\nEvidence: {path}"
+        if args.command == "adversarial":
+            print(summary)
+            passed = True
+            for root in report["roots"]:
+                for row in root["rows"]:
+                    runs = row["runs"]
+                    print(root["name"], "depth", row["depth"], "agreement", row["root_values_agree"],
+                          {name: (run["status"], run["visited"]) for name, run in runs.items()})
+                    passed &= bool(row["root_values_agree"]) and all(
+                        run["optimal_action_verified"] for run in runs.values())
+            return int(not passed)
+        if args.command in ("simulate", "pilots"):
+            print(summary)
+            games = report.get("games", {"simulation": report.get("result")})
+            for name, result in games.items():
+                print(f"{name}: {result['status']}, {result['outcome']}, "
+                      f"delivered {result['delivered']}/{result['total_parcels']}, "
+                      f"cost {result['travel_cost']}, turns {result['player_turns']}")
+            return int(any(result["status"] != "completed" for result in games.values()))
         if args.command == "audit":
             print(summary)
             for row in report["audits"]:

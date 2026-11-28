@@ -16,12 +16,15 @@ python -m venv .venv
 
 ## Generate your group's instance
 
-From the project root, replace the placeholders with the actual CMS IDs of your group members, using one quoted argument per member. The generator saves `grid_<instance_id>.npy` in the working directory. The command saves the JSON metadata alongside it as `config/instance.json`.
+Run regeneration in an empty scratch directory to preserve the original generated files in `config/`. Replace the placeholders with the actual CMS IDs of your group members, using one quoted argument per member. The generator saves `grid_<instance_id>.npy` in the working directory and the command writes the JSON metadata alongside it.
 
 ```powershell
-Push-Location .\config
+$repo = (Get-Location).Path
+$scratch = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $scratch | Out-Null
+Push-Location $scratch
 try {
-    $instanceJson = & ..\.venv\Scripts\python.exe ..\instructor\oel_instance.py 'CMS_ID_1' 'CMS_ID_2' 'CMS_ID_3'
+    $instanceJson = & "$repo\.venv\Scripts\python.exe" "$repo\instructor\oel_instance.py" 'CMS_ID_1' 'CMS_ID_2' 'CMS_ID_3'
     if ($LASTEXITCODE -ne 0) { throw 'Instance generation failed.' }
     $instanceJson | Set-Content -LiteralPath .\instance.json -Encoding ascii -ErrorAction Stop
 } finally {
@@ -50,7 +53,24 @@ The tunnel, wind and fragile handling switches default to on. Use `--no-tunnel`,
 
 The audit and benchmark save JSON under `experiments/output/`. The files record twist settings and input hashes. The benchmark retains verified routes, search statuses, timing samples and traced Python memory. It runs the bounded initial comparisons on the official city and the prescribed weighted fixture.
 
+The minimum official solution depth is 62 actions with fragile handling enabled or disabled. The DLS and IDS smoke bounds are 30 and 36, so neither can solve the full task at those bounds. Use the compact fixtures in `tests/test_planning.py` for successful DLS and IDS demonstrations. Traced peak memory covers Python allocations during the search phase. It excludes preprocessing and route assembly and is distinct from end-to-end process memory.
+
 For an assessed run, create the Git-ignored `config/members.json` with a JSON array of three pairs. In each pair put the member's genuine full name first and their genuine CMS ID second. Use the CMS IDs that generated this instance. Omit `--development` to require the configuration and apply the instructor's stamp. Share assessed output through the private submission channel.
+
+## Run Phase 3
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py route_lab.py adversarial
+& $py route_lab.py simulate
+& $py route_lab.py simulate --seed 0 --slip 0 --player-depth 2 --rival-depth 4 --no-blocker --no-fragile
+& $py route_lab.py simulate --seed 0 --slip 0.20 --weights mobility
+& $py route_lab.py pilots --seed 0
+```
+
+The simulator defaults to A*, seed 0, slip probability 0.20, player depth 3, blocker depth 5 and 200 player turns. Use `--planner`, `--first-stop` and repeated `--avoid` flags for alternate planners and route restrictions. A slip into an obstacle, rival, boundary or avoided terrain costs one and leaves the player in place. Successful slips land in one perpendicular cell and use the ordinary terrain, fragile and delivery rules.
+
+The commands save their latest stamped JSON under `experiments/output/`. The pilot command compares seed-matched policies and includes a small reproducible wind scenario. Search and simulation failures have separate statuses. See the [technical design](docs/TECHNICAL_DESIGN.md) for the protection rule and [experimental protocol](docs/EXPERIMENTAL_PROTOCOL.md) for the full-batch requirements.
 
 ## Source guide for the viva
 
@@ -60,4 +80,6 @@ For an assessed run, create the Git-ignored `config/members.json` with a JSON ar
 | `src/planning/search.py` | BFS uses FIFO and minimizes actions. UCS orders by accumulated cost. DLS uses a bounded DFS stack and a current-path set. IDS repeats DLS with increasing bounds. Greedy orders by estimated remaining cost. A* adds that estimate to accumulated cost and shares UCS's best-cost and stale-entry checks. |
 | `src/planning/heuristic.py` | Reverse UCS computes directed distances while retaining forward costs. Prim connects remaining stops with symmetric lower-bound weights. The consistency audit traverses every reachable state and outgoing transition. |
 | `src/evaluation/smoke.py` and `src/evaluation/stamping.py` | Separate timing and memory passes, independent action replay and private member stamping. |
+| `src/adversarial/game.py` and `src/adversarial/search.py` | Protect delivery bottlenecks, score a fixed local window, back up utilities and prune with alpha and beta. |
+| `src/simulation/episode.py` and `src/evaluation/phase3.py` | Apply slips, replan, record turns and run paired pilots. |
 | `tests/test_world.py` and `tests/test_planning.py` | Hand-checkable rule, optimality, resource-limit and replay cases with official-instance validation. |

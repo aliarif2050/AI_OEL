@@ -40,6 +40,8 @@ Set the profiles before the scored batch, record them in the manifest, and run a
 
 The Phase 1–2 smoke command uses local cooperative checks. The 2 s budget includes heuristic preprocessing. Python allocation tracing starts after preprocessing and ends before route assembly. Check elapsed time and active memory limits at node and child checkpoints. Recorded peak can exceed the cap between checks or during exception handling. Normal timings come from an untraced pass, and capped timings come from the traced pass. Keep both pass outcomes and record effective tunnel and wind flags, `fragile_enabled`, fragile stop ID and surcharge for every route result. The smoke command also includes a diagnostic 32 KiB cap on the official instance.
 
+The official minimum depth is 62 actions in both fragile configurations. At bounds of 30 and 36, official DLS and IDS runs can report a cutoff or resource failure but cannot solve the full instance. Keep compact successful demonstrations. For the final heuristic ablation, compare the full custom estimate with the nearest-stop estimate alone using the same relaxed distance tables. Measure search-phase traced memory separately from any end-to-end memory measurement.
+
 Keep infra failures separate from solver outcomes. For a game, distinguish genuine turn-cap draws/losses from wall-clock or tool failures; report completed-game proportions and disclose all attempted games. When needed, run extra predeclared holdout seeds to obtain 30 completed games and disclose the original failures. Always retain capped search rows. Raw timing variability and live model variability are expected.
 
 ## Dispatcher request set and comparison
