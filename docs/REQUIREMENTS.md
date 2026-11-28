@@ -1,0 +1,28 @@
+# Phase 0B requirements
+
+The [OEL assignment](<../instructor/CS-370 AI  Open Ended Lab (OEL) Autonomous Delivery Agent Fall 2026.pdf>) defines what is assessed. The [lab manual](<../instructor/Lab Manual till lab 8.docx>) supplies background and examples. The [generator](../instructor/oel_instance.py) defines instance seeding and serialization. See the [traceability matrix](TRACEABILITY_MATRIX.md) for acceptance evidence and the [open decisions](OPEN_DECISIONS.md) for discrepancies.
+
+## Instructor requirements
+
+- **Rules and uniqueness (§§1–3).** Work in a group of 3–4. Groups of 5 or more incur a penalty. Use the group's actual CMS IDs with the original generator. Integrate both assigned twists into transitions, costs or state. Submit a one-paragraph third twist for instructor approval and uniqueness recording. Design and justify an original heuristic and rival evaluation function. Write core search from scratch. Copying a complete repository or another group's work is plagiarism. AI assistance is allowed, and each member must be able to explain the entire submission. Print the original `stamp(MEMBERS)` on every plot, table, console log, UI screen and report figure. An unstamped output receives no marks.
+- **Part A.** Load a NumPy grid and build a vectorized cost map. Benchmark against an equivalent pure-Python loop and report speed-up. Explain PEAS including both assigned twists. Classify observability, determinism, episodicity, dynamics, discreteness and agent count with instance-specific reasons. Justify a goal- or utility-based agent and explain why simple reflex rules fail.
+- **Part B.** Implement BFS, UCS, DLS, IDS, Greedy Best-First and A* from scratch. Solve the multiple deliveries in one search over position and parcels delivered. Prove the custom heuristic admissible and test consistency on this instance. Compare at least two baselines on expansions, runtime, peak memory and cost. Show one faster inadmissible run returning a worse plan and report the gap. Compare IDS and A* under a memory limit and explain IDS current-path cycle checks.
+- **Part C.** Model a reduced game and implement Minimax and Alpha-Beta with custom move ordering. Compare node counts from depth 2 through the rival limit and report pruning savings. Apply simulator slip probability, replan on every slip and measure frequency, extra cost and the deterministic model's errors. Justify and experimentally tune at least four weighted evaluation features. Play at least 30 games against the assigned rival and report win, draw and loss rates with confidence intervals.
+- **Part D.** Build an LLM dispatcher with `plan_route`, `simulate` and at least one assigned-twist tool. Create 20 requests of increasing difficulty and compare against direct planning on success, solution cost and tool calls. Record wrong tools, invented arguments and ignored constraints. Validate LLM arguments against the instance before executing and show the improvement. Include at least two real Thought/Action/Observation traces mapped to Sense–Reason–Act.
+- **Part E.** Provide a working UI with grid, route, rival, algorithm and parameter controls, and full names and CMS IDs. Reproduce every report table and figure with one command. Evaluate at least 30 CMS-seeded scenarios per experimental configuration, report means and 95% intervals, and include ablation and failure analysis. Write a half-page on who is affected by rival or dispatcher errors and how the design mitigates them.
+- **Delivery and viva (§§5–6).** Submit source, README, requirements, `run_all.py`, an 8–10 page IEEE-format report and working UI. Each member can answer questions across the project. Support a live parameter change and rerun within about five minutes. The instructor can regenerate the instance and verify reported numbers and member identities.
+
+## Group design choices
+
+The group proposes braced walking and optional wind-assisted moves, an explicit bidirectional tunnel, Fragile Parcel Handling, a relaxed-distance spanning-tree heuristic, a local blocker game, Streamlit and LM Studio. Fragile Parcel Handling is pending instructor approval. Operational details are in the [technical design](TECHNICAL_DESIGN.md).
+
+## Part A formalization
+
+| PEAS element | This instance |
+| --- | --- |
+| Performance | Complete all deliveries, then prefer lower travel cost and fewer turns. Track game outcome, slips, replans and fragile handling charges. |
+| Environment | A 23 × 23 city, blocked cells, four terrain types, depot, five stops, an east wind, a bidirectional tunnel and a moving blocker. Fragile handling is a proposed optional cost rule. |
+| Actuators | Cardinal walk, wind ride, tunnel traversal and simulator wait. Landing at an eligible stop causes automatic delivery. |
+| Sensors | Grid and terrain costs, stops, current positions, delivered parcels, twist settings and observed action outcomes. |
+
+The simulator is fully observable at decision time, stochastic from slip, sequential because delivery order and prior moves affect future options, dynamic between turns because the rival moves, discrete, and multi-agent. The deterministic planning snapshot fixes the grid, settings and action outcomes. The route planner is goal-based with a path-cost objective. The overall agent is utility-based because the rival game weighs progress, cost and interference. Reflex rules lack the delivery history and lookahead needed to navigate dead ends, exploit shortcuts and choose a delivery order. Lab 1 supports the NumPy benchmark, Lab 2 the tool loop, Lab 3 PEAS, Labs 4–6 search, and Labs 7–8 adversarial search and pruning.

@@ -1,0 +1,37 @@
+# Python environments, caches, and build artifacts
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+secrets.toml
+*.pem
+*.key
+/config/*
+!/config/.gitkeep
+
+# Generated instances and experiment outputs
+grid_*.npy
+instance.json
+/experiments/output/
+*.log
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
