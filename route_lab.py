@@ -1,4 +1,4 @@
-"""Run world inspection, planning, adversarial search and simulation."""
+"""Run world inspection, planning, adversarial search, simulation and dispatch."""
 
 import argparse
 from dataclasses import asdict
@@ -20,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--development", action="store_true", help="allow unstamped output for diagnostics")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("world", "plan", "adversarial", "simulate", "pilots"):
+    for name in ("world", "plan", "adversarial", "simulate", "pilots", "dispatch"):
         command = commands.add_parser(name)
         command.add_argument("--no-tunnel", action="store_true")
         command.add_argument("--no-wind", action="store_true")
@@ -56,11 +56,16 @@ def main():
     simulation.add_argument("--slip", type=float, default=.20)
     simulation.add_argument("--no-blocker", action="store_true")
     simulation.add_argument("--weights", choices=WEIGHT_CANDIDATES, default="default")
+    dispatcher = commands.choices["dispatch"]
+    dispatcher.add_argument("request", nargs="?")
+    dispatch_mode = dispatcher.add_mutually_exclusive_group()
+    dispatch_mode.add_argument("--smoke", action="store_true")
+    dispatch_mode.add_argument("--benchmark", action="store_true")
     args = parser.parse_args()
 
     try:
         label = output_label(args.development)
-        if args.command in ("world", "plan", "adversarial", "simulate", "pilots"):
+        if args.command in ("world", "plan", "adversarial", "simulate", "pilots", "dispatch"):
             settings = TwistSettings(
                 tunnel_enabled=not args.no_tunnel, wind_enabled=not args.no_wind,
                 fragile_enabled=not args.no_fragile, fragile_stop=args.fragile_stop,
@@ -71,6 +76,11 @@ def main():
         world, metadata = load_official(settings=settings)
     except (ValueError, OSError, KeyError, TypeError) as error:
         parser.error(str(error))
+
+    if args.command == "dispatch":
+        if (args.request is None) == (not (args.smoke or args.benchmark)):
+            dispatcher.error("Provide one request, --smoke, or --benchmark")
+        return run_dispatch_command(world, metadata, label, args)
 
     if args.command == "world":
         counts = terrain_counts(world.grid)
@@ -164,6 +174,54 @@ def main():
     else:
         print(json.dumps(report, indent=2, ensure_ascii=True))
     return 0
+
+
+def run_dispatch_command(world, metadata, label, args):
+    from src.dispatcher.benchmark import run_benchmark, run_smoke
+    from src.dispatcher.dispatcher import LocalModel, ModelError, dispatch
+
+    mode = "smoke" if args.smoke else "benchmark" if args.benchmark else "request"
+    kind = "development" if args.development else "assessed"
+    destination = ROOT / "experiments" / "output" / f"dispatch_{mode}_{kind}.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    header = {"output_label": label, "instance_id": metadata["instance_id"],
+              "input_sha256": input_hashes(), "twists": twist_record(world)}
+
+    def save(result):
+        destination.write_text(json.dumps({**header, **result}, indent=2) + "\n", encoding="utf-8")
+
+    model = LocalModel()
+    code = 0
+    try:
+        if args.smoke:
+            report = run_smoke(world, model)
+            summary = {"basic_completion": report["basic_completion"]["passed"],
+                       **{name: probe["passed"] for name, probe in report["probes"].items()}}
+            code = int(not all(summary.values()))
+        elif args.benchmark:
+            report = run_benchmark(world, model, save_progress=save)
+            summary = report["summary"]
+            code = int(any(row["validated"]["status"] in (
+                "model_unavailable", "model_server_error", "model_timeout", "request_timeout",
+                "malformed_response", "tool_failure") for row in report["rows"]))
+        else:
+            report = {"model": model.metadata(), "trace": dispatch(world, args.request, model=model)}
+            trace = report["trace"]
+            verified = [{"tool": run["tool"], "arguments": run["arguments"],
+                         "observation": {key: value for key, value in run["observation"].items()
+                                         if key != "route_actions"}}
+                        for run in trace["verified_results"]]
+            summary = {"status": trace["status"], "message": trace["message"],
+                       "verified_results": verified, "model_summary": trace["final_answer"]}
+            code = int(trace["status"] not in ("completed", "clarification", "unsupported", "invalid_request"))
+    except ModelError as error:
+        report = summary = {"status": error.status, "message": str(error)}
+        code = 1
+    save(report)
+    print(label)
+    print(f"Evidence: {destination}")
+    print(json.dumps(summary, indent=2, ensure_ascii=True))
+    return code
 
 
 if __name__ == "__main__":

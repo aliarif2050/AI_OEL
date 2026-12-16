@@ -72,6 +72,71 @@ The simulator defaults to A*, seed 0, slip probability 0.20, player depth 3, blo
 
 The commands save their latest stamped JSON under `experiments/output/`. The pilot command compares seed-matched policies and includes a small reproducible wind scenario. Search and simulation failures have separate statuses. See the [technical design](docs/TECHNICAL_DESIGN.md) for the protection rule and [experimental protocol](docs/EXPERIMENTAL_PROTOCOL.md) for the full-batch requirements.
 
+## Run Phase 4
+
+Start the LM Studio local server with `qwen3-4b-instruct-2507` (Unsloth GGUF, Q4_K_M) loaded at a 4096-token context. The dispatcher uses `127.0.0.1:1234/v1`, temperature 0 and one in-flight client request. It checks the loaded model ID before submitting prompts.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py route_lab.py dispatch 'Use UCS and deliver stop 3 first.'
+& $py route_lab.py dispatch --smoke
+& $py route_lab.py dispatch --benchmark
+& $py route_lab.py dispatch --no-fragile 'Show the tunnel, then plan with it disabled.'
+& $py -m unittest discover -s tests
+```
+
+Each dispatcher mode writes its latest JSON under `experiments/output/`. Assessed runs use the local instructor stamp. The model receives world facts and compact tool observations. The CLI displays authoritative tool results separately from the model summary. Route budgets are hard constraints on successful plans. Tool-specific rejection, resource failure and game outcome have separate fields.
+
+## Run Phase 5
+
+Use the Python 3.14 environment and `requirements.txt` from the setup above. Keep the official files and genuine private `config/members.json` in place.
+
+```powershell
+& .\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Open `http://127.0.0.1:8501`. The application binds to loopback and displays the instructor stamp on every tab. It supports these demonstrations.
+
+1. **Route Planner.** Run A* and UCS on the active city. Change the algorithm in the sidebar. Use the compact depth-search fixture for DLS and IDS, and adjust the depth in Search limits. Choose a first delivery, avoid terrains, or set a maximum cost. Use the stamped download for the replay and plan metrics.
+2. **Rival Simulation.** Run the official blocker at zero slip, then select **First interference** to inspect an event. Scrub the recorded turns or use Previous, Next, and Reset. The turn limit is 1–200. Change slip probability, seed, blocker, or search depths and run again to compare.
+3. **AI Dispatcher.** Optionally start LM Studio as in Phase 4, then select **Check LM Studio**. Use an example request or enter your own. Read the accepted arguments, active settings, and verified observations before consulting the unverified model summary. The dispatcher inherits the active map and world switches. Its simulation settings come from the accepted tool call and Phase 4 defaults. The manual tabs work independently of LM Studio.
+4. **Live world edit.** Change the tunnel, wind, or fragile switches independently. Open **Edit delivery stop** and apply new zero-based coordinates. For example, on the official map move stop 1 to row 8, column 17, then rerun the planner. **Reset to official defaults** restores settings and clears old results.
+
+The compact fixture applies only to manual route planning. Edits stay in session memory. Changing a relevant setting clears its previous result. Dispatcher simulation observations include summary statistics; use the manual simulation tab to record turn-by-turn playback. Share stamped downloads and screenshots through the private submission channel.
+
+## Reproduce Phase 6A evidence
+
+Run from the project root with the official instance, private member configuration and preserved batch evidence in place.
+
+```powershell
+$py = '.\.venv\Scripts\python.exe'
+& $py run_all.py
+```
+
+The standard command validates and replays existing observations, including the 4 KiB and 8 KiB supplemental compact-search profiles. It writes the stamped tables, figures and output manifest under `experiments/output/phase6a/report_ready/`. It does not start LM Studio or take new measurements.
+
+For the default batch, the same command also recreates the ten numbered Phase 6B
+tables and two figures in `experiments/output/phase6a/phase6b_assets/`. It reads the
+archived screenshot at `experiments/output/phase5_ui/02_rival_simulation.png`,
+which is included in the Phase 6B review bundle. The report, editable source and
+review records are in [`docs/phase6b/`](docs/phase6b/).
+
+To rebuild the Word report after replay, use Python with `python-docx` and run
+`python docs/phase6b/build_report.py`. On Windows with Word installed, use
+`./docs/phase6b/render_report.ps1` to export the lab-report PDF from the single-column DOCX.
+
+To measure a separate batch, pick a fresh directory name. Start the Phase 4 LM Studio configuration before the live-model stage.
+
+```powershell
+& $py run_all.py --batch phase6a_repeat --fresh-cpu --workers 2
+& $py run_all.py --batch phase6a_repeat --live-model
+& $py run_all.py --batch phase6a_repeat
+```
+
+Rerun a measurement command with the same batch name to continue missing checkpoints. Use a different name for an independent measurement. Stamped outputs contain private member information and stay under the Git-ignored output directory.
+
+To measure missing supplemental profiles on a batch with completed original compact runs, use `python run_all.py --supplemental-memory --workers 2`. The review ZIP contains the private stamping configuration and assessed evidence. Share it through the private review channel.
+
 ## Source guide for the viva
 
 | Source | What to explain |
@@ -82,4 +147,6 @@ The commands save their latest stamped JSON under `experiments/output/`. The pil
 | `src/evaluation/smoke.py` and `src/evaluation/stamping.py` | Separate timing and memory passes, independent action replay and private member stamping. |
 | `src/adversarial/game.py` and `src/adversarial/search.py` | Protect delivery bottlenecks, score a fixed local window, back up utilities and prune with alpha and beta. |
 | `src/simulation/episode.py` and `src/evaluation/phase3.py` | Apply slips, replan, record turns and run paired pilots. |
+| `src/dispatcher/` | Validate model-generated arguments, call existing algorithms, and compare genuine tool traces with direct references. |
+| `app.py` and `src/ui/` | Build a shared session-local world, draw verified routes, and replay the simulator's genuine events. |
 | `tests/test_world.py` and `tests/test_planning.py` | Hand-checkable rule, optimality, resource-limit and replay cases with official-instance validation. |

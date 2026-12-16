@@ -5,7 +5,7 @@ from heapq import heappop, heappush
 from math import inf, isfinite
 
 
-HEURISTICS = ("zero", "farthest", "custom", "weighted")
+HEURISTICS = ("zero", "farthest", "custom", "weighted", "nearest")
 
 
 def reverse_ucs(incoming, stop):
@@ -64,6 +64,8 @@ class RelaxedHeuristic:
         distances = [self.distance(position, i) for i in remaining]
         if name == "farthest":
             bound = max(distances)
+        elif name == "nearest":
+            bound = min(distances)
         else:
             bound = min(distances) + self.tree_cost(mask, remaining)
         if not isfinite(bound):

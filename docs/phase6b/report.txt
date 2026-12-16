@@ -1,0 +1,142 @@
+# I. Introduction
+A delivery agent must choose the order of stops and a route through weighted terrain and obstacles. Tunnels and wind add shortcuts, while slips and a moving blocker can invalidate planned moves. The CS-370 open-ended lab [1] combines these decisions in a group-specific city.
+We implement six classical searches from Labs 4–6 [2], a local tactical game, and stochastic execution with replanning. A natural-language dispatcher and a manual interface call the same verified functions.
+The instructor generator uses the three sorted, normalized CMS IDs to produce the official JSON and NumPy grid. Experimental seeds derive from those IDs. Stamped records link the evidence to the official instance.
+# II. World Model and Agent Formalisation
+## A. Official City and Cost Map
+Instance eb47ac61 is a 23 × 23 grid. The metadata specifies obstacle density 0.258. The realized grid contains 128 blocked cells out of 529 (24.20%). Of 401 traversable cells, 395 lie in the depot’s cardinally connected component. Road, grass, mud and ford entry costs are 1, 3, 5 and 8. In zero-based (row, column) coordinates, the depot is (10, 4) and stops 1–5 are (8, 18), (13, 19), (3, 5), (16, 9) and (7, 14). The rival is a blocker at search depth 5. The assigned slip probability is 0.20.
+The vectorized NumPy cost map indexes [−1, 1, 3, 5, 8] with grid + 1 [3]. A Python loop applies the same lookup. Both outputs and blocked masks matched on the official grid and all 30 full-city cases.
+After 20 warm-up calls, we alternated native-input method order over nine batches of 400 calls and took the median time per call. Official NumPy and Python times were 2.016 and 13.68 µs (6.787×). The full-city means were 1.955 [1.932, 1.978] and 12.73 [12.41, 13.05] µs, with mean paired speed-up 6.523× [6.324, 6.722]. Setup was excluded. Python including ndarray-to-list conversion averaged 15.01 µs [14.67, 15.34]. Brackets denote 95% confidence intervals.
+## B. Agent and Assigned Rules
+@peas
+The modeled state is fully observable at decision time. The episode is stochastic because slips remain uncertain, and sequential because actions affect future progress. Static terrain supports route planning, but the rival changes occupation between turns, making execution dynamic and multi-agent. Cells, actions, parcels, and turns are discrete. Tunnels and wind add transitions without hiding the map.
+The planner is goal-based and cost-sensitive. Tactical choices are utility-based. A reflex rule can detect a blocked neighbor but cannot choose delivery order or anticipate a later shortcut.
+Teleport Tunnels adds a bidirectional one-turn action of cost 1 between roads (1, 1) and (19, 21). It uses maximum Manhattan separation among eligible roads, with lexicographic ties. The exit must be free. Walks onto endpoints do not teleport, and the action bypasses wind and slip.
+Wind Drift adds an eastward ride when the first east cell is legal grass. It advances one more east cell if legal, otherwise ending on the grass. Final terrain determines cost and delivery. A braced walk remains available. One ride goes from (9, 6) to (9, 8) via (9, 7).
+## C. Group-Proposed Fragile Parcel Handling
+Fragile Parcel Handling is group-proposed and pending formal instructor approval. While stop 2’s parcel remains undelivered, a mud or ford landing adds 4 units, including slipped landings and the delivery move. The surcharge uses the pre-delivery mask and can change the preferred order without adding state variables. Its switch, stop and surcharge are configurable independently of both assigned twists.
+# III. Classical Route Planning
+## A. Integrated Search Problem
+The state (p, M) consists of position p and delivered-stop bit mask M. Start at ((10, 4), 0), or the observed state when replanning. The goal is M = 2⁵ − 1, with no return to the depot. Legal cardinal, tunnel and wind actions resolve a landing, charge it, and set an eligible delivery bit. Movement settings are fixed per problem. There are at most 395 × 32 official position/mask pairs.
+Path cost sums landing terrain and fragile charges or fixed tunnel cost. Avoidance excludes every entered cell, including intermediate wind grass. A first-stop request delays other deliveries even if their cells are visited. Only an over-budget optimum proves infeasibility. Other over-budget routes return an unverified budget status.
+## B. Frontier Policies and Resource Bounds
+@classical
+Breadth-first search (BFS) uses a FIFO queue and visited set. Uniform-cost search (UCS) and A* keep the lowest g, discard stale heap entries and reopen improved states. Greedy best-first orders by h with insertion-order ties. Depth-limited search (DLS) uses a depth-first stack and current-path set. Iterative deepening (IDS) repeats DLS from depth zero and accumulates its work.
+With enough resources, finite graph searches are complete. BFS and IDS minimize moves, while UCS and admissible A* minimize cost [4]. DLS can miss deeper solutions. Greedy may give a costly route. The 62-move official minimum exceeds the full-city DLS/IDS bounds of 30/36. Both timed out in all full-city normal and traced runs. All six planners solved all 30 compact cases.
+## C. Directed Relaxation and Custom Heuristic
+Let R be the remaining stops and d(a, b) the shortest directed cost from cell a to stop b. The relaxed graph keeps braced moves, enabled wind and tunnel edges and base landing costs, omitting fragile charges, occupation and request restrictions. Reverse UCS from each stop preserves forward edge costs, including directional wind and destination terrain.
+For nonempty R our estimate is
+! h(p, R) = min{_r ∈ R} d(p, r) + MST(R, w),     (1)
+! w(a, b) = min{d(a, b), d(b, a)}.     (2)
+MST is the minimum spanning tree cost with symmetric weights w on the remaining stops. Prim’s algorithm caches tree cost by mask. Empty R gives h = 0, a singleton has zero tree cost, and nonfinite diagnostic bounds fall back to zero.
+Scaled Manhattan can overestimate: with only stop 3 left at (19, 21), it gives 32, while the relaxed route via tunnel costs 8.
+## D. Admissibility and Consistency Audit
+Every deterministic legal transition has a relaxed edge of no greater cost. For an occupancy-shortened wind ride, use the braced edge to the grass. Restrictions remove edges or postpone delivery, and fragile charges are nonnegative. For any feasible completion with remaining stops first served as r₁, …, rₖ, its approach costs at least d(p, r₁), bounded below by the first term in (1). Later segments each cost at least d(rᵢ, rᵢ₊₁) ≥ w(rᵢ, rᵢ₊₁). These links form a spanning path, so their sum bounds the MST. This proves admissibility with matching flags and deterministic resolution, in both fragile settings.
+The official consistency audit tested h(s) ≤ c(s, a, s′) + h(s′) for each reachable edge and checked goal values. Each fragile setting covered 12,560 states and 39,664 transitions, with zero violations or nonzero goal values. These observations are separate from the admissibility proof.
+## E. Baselines and Paired Ablation
+Zero A* reproduces UCS priorities. Nearest uses min d(p, r); farthest uses max d(p, r), a lower bound because every stop must be reached.
+@heuristics
+All four estimates solved 30/30 full-city cases [88.6%, 100%] with the same replay-verified per-case costs, averaging 131.0 [119.8, 142.2]. Times include preprocessing, averaging 1.344, 1.390 and 1.445 ms for custom, nearest and farthest.
+Dropping the MST gives nearest, with distance tables and tie rules fixed. Adding it saved 4,079 expansions [3,544, 4,614], a paired reduction of 88.14% [85.67%, 90.61%], plus 23.76 ms [20.84, 26.67] and 653.7 KiB [573.3, 734.2]. Paired cost differences were zero.
+Official A* and UCS cost 184 with fragile handling enabled and 147 with it off and both assigned twists on. A* expanded 2,091 and 765 states respectively. Optimal routes took 63 and 73 moves, so the gap compares different optimized routes.
+## F. Weighted A*
+Weighted A* uses the same g and custom h but changes the priority to
+! f(n) = g(n) + w h(n).     (3)
+For w > 1 the weighted estimate can overestimate, for example when the only stop is a one-cost step away. Popping the first goal can then return a costlier route.
+@weighted
+All official weighted runs took less elapsed time and expanded fewer nodes, with higher costs (Table IV). Times include preprocessing. Official rows are single observations.
+Weights 1.5, 2 and 3 returned worse routes in 15, 21 and 28 of 30 pairs. Mean gaps were 2.51% [1.03%, 3.99%], 4.06% [2.17%, 5.96%] and 7.82% [5.36%, 10.27%]. Mean expansions were 181.1, 156.2 and 140.5. Mean times were 2.65 [2.33, 2.98], 2.40 [2.09, 2.71] and 2.43 [2.13, 2.73] ms, versus A* at 5.36 [4.32, 6.39] ms. Weight 3 expanded fewer nodes than weight 2 but averaged slightly more time.
+The two-corridor fixture with all twists off independently demonstrates the trade-off: cost 9 versus 8 (12.5% worse), two versus four expansions.
+## G. IDS and A* Under Memory Limits
+Both algorithms solved all 30 cases at each original cap (512 KiB, 2 MiB). Peaks at 512 KiB reached only 10.91 KiB for A* and 13.15 KiB for IDS. Uncapped A* averaged 10.63 expansions and 0.104 ms versus 408.2 and 2.35 ms for IDS. The supplemental limits targeted the observed peak range.
+@memory
+The supplement reused all 30 crops with a 2 s search limit, 12 s worker watchdog and IDS depth 24. Every failure was a cap breach. Mean traced A*/IDS times were 0.329 [0.290, 0.369]/0.356 [0.309, 0.403] ms at 4 KiB and 0.405 [0.348, 0.462]/2.606 [1.636, 3.575] ms at 8 KiB. Work means include aborted attempts.
+IDS stores complete states on its current path, removing them on backtracking and restarting that set at each depth. This avoids cycles without preventing re-expansion on other paths or iterations. A cyclic fixture checks this behavior. With the custom heuristic the small crops required little A* frontier work.
+The cap checks Python-traced search allocations at node and child checkpoints and after search. It includes stacks, heaps, node chains and lazy cache entries, excluding setup and route assembly. Peaks can exceed the threshold between checks or during failure handling. The cap does not measure process RSS or GPU memory.
+Conditional costs in Table V refer to different successful subsets. A* minimizes weighted cost and IDS minimizes moves with adequate bounds. These compact, platform-specific measurements do not establish a universal advantage.
+# IV. Adversarial Planning and Stochastic Simulation
+## A. Reduced Deterministic Game
+The reduced deterministic game centers a fixed Chebyshev-radius-4 window on the player at each encounter. Its state holds both cells, the delivery mask, side to move, remaining player turns, and cost since the root. Depth and window exits are evaluation cutoffs. Finishing all stops wins; at zero turns partial delivery draws and zero delivery loses. Utilities are +1000, 0 and −1000.
+MAX takes legal delivery moves or waits for cost 1. MIN takes a legal cardinal step, staying if none exists. The blocker avoids the player, endpoints, depot, stops and cells whose exclusion would disconnect any stop. There are 11 protected official cells, with spawn at (9, 3). Static protection preserves reachability, while moving interference can delay completion.
+The player normally follows its route. An encounter starts within four Manhattan steps or when the blocker affects the planned transition. Away from encounters the blocker uses BFS on its legal graph to guard the next intended landing. Default search depths are three player plies and five blocker plies, where each ply is one action by either side.
+## B. Minimax and Alpha–Beta Pruning
+With d plies remaining, V is the terminal utility or the score in Section IV-C at a cutoff. Otherwise the generated children y determine the result:
+! V(x, d) = max{_y} V(y, d − 1) at MAX,     (4)
+! V(x, d) = min{_y} V(y, d − 1) at MIN.     (5)
+Alpha–Beta propagates MAX’s lower bound α and MIN’s upper bound β, skipping siblings at α ≥ β [5]. Ordered search scores children high first for MAX and low first for MIN, with stable ties. The episode root prefers progress and a matching planned move. Only strict improvement replaces the incumbent, since an equal cutoff bound need not prove a tie.
+@pruning
+Both Alpha–Beta variants matched exact Minimax values and optimal action sets on all matched roots. Counts include roots and leaves. The mean of per-root reductions 100(1 − N_AB/N_MM) was 74.75% [71.53%, 77.97%] for ordered depth 5. Depth-5 means were 6.23 [5.10, 7.36] ms ordered, 10.30 [8.31, 12.29] ms Minimax, and 2.86 [2.37, 3.35] ms fixed. At depth 2 ordering was slower than Minimax and expanded more nodes than fixed order on 12 roots.
+The official depth-5 MAX root required 402, 139 and 179 nodes and 4.34, 1.43 and 6.20 ms for Minimax, fixed and ordered search. Generated depth-5 ordering itself averaged 3.98 ms, illustrating why fewer visited nodes need not lower time.
+## C. Evaluation and Weight Selection
+The tactical leaf score is a weighted sum of five normalized features:
+! E(x) = w₁D + w₂H + w₃L + w₄I + w₅C.     (6)
+D is the delivered fraction, rewarding progress. H = min(h(p, R), 120)/120 favors cheap completion with a negative weight. L is legal non-wait mobility divided by six and rewards escape options. I is the share of improving intents under no occupancy that rival occupancy removes or redirects (zero if none), penalizing interference. C = min(local cost, 60)/60 discourages costly detours.
+Default weights are (80, −25, 8, −12, −6), mobility (80, −25, 12, −18, −6) and cost (80, −37.5, 8, −12, −9). On the third tactical visit to a state, leaf scores subtract the visit count for that leaf’s position/mask, capped at 6 or half the margin to 1000 from the sum of absolute weights, whichever is smaller. Blocker weights are fixed.
+The 90 training games used 30 matched scenarios per candidate at p = 0.20. Ranking used wins, draws, cost on common wins and fixed candidate order. Cost, default and mobility won 26, 21 and 21 and drew 4, 9 and 8. Their cost sums on 18 common wins were 4,428, 5,208 and 5,132. Cost won by the first criterion and was frozen before holdout.
+## D. Stochastic Execution
+Each cardinal or wind attempt slips with probability 0.20 in a uniformly chosen perpendicular direction, canceling wind continuation. Legal slips charge actual terrain and fragility. Illegal slips stay in place for 1. Teleport and wait are exempt. The simulator replans from the actual state after every slip, even at the goal, and replans after route-breaking interference. Two draws per turn align paired seeds.
+Selected-weight blocker games averaged 108.4 eligible actions [94.56, 122.2] and 22.47 slips, landing mismatches and verified slip replans [19.10, 25.83]. Zero slip produced no such mismatches. Other replans after the initial plan averaged 29.53 [20.26, 38.81] with slip and 31.23 [19.48, 42.99] without.
+Slip-triggered replans averaged 54.42 ms per stochastic game [41.34, 67.51]. Total replan time averaged 132.7 [94.4, 171.1] ms versus 106.7 [39.0, 174.4] ms without slip. The paired total difference was 26.00 ms [−20.44, 72.43], since slip also changes the trajectory and other work.
+The 19 paired selected-weight blocker wins cost 93.11 extra units with slip [63.66, 122.5]. Without a blocker, slip added 59.60 [51.65, 67.55] over all 30 wins. At p = 0.20 the blocker added 95.09 [61.49, 128.70] across 22 shared wins. These costs condition on both profiles winning.
+On turn 34 of holdout_00, default weights and slip, a planned east wind ride to (19, 3) costing 9 instead landed north at (18, 1) for 3. Replanning from that landing returned an 85-move continuation.
+## E. Holdout Against the Blocker
+@holdout
+All 150 holdout games completed, 30 per profile, with no reserves. Observed stochastic wins rose from 60.00% to 73.33% after tuning. Among 17 co-wins, selected minus default cost was −7.35 [−24.97, 10.26]. The marginal Wilson intervals do not test a paired change in win rates.
+At zero slip, the selected profile lost holdout_14 with no deliveries or direct blocker interferences. It drew holdout_15 after two deliveries and 116 waits. Both reached 200 turns, showing that a local policy can stall despite geometric reachability.
+Selected mean costs for wins were 271.0 [230.4, 311.6] with slip and 181.0 [155.9, 206.1] at zero slip. Non-win means were 387.1 [319.9, 454.4] and 582.7 [6.35, 1159]. Subsets differ. Both no-blocker controls won every game.
+# V. LLM Dispatcher
+## A. Runtime and Tool Interface
+The local large language model (LLM), Qwen3-4B-Instruct-2507 [6], ran in LM Studio 0.4.29.0 via llama.cpp and Unsloth GGUF Q4_K_M. Settings were 4,096 context tokens, temperature 0 and 384 output tokens per reply. A serialized loopback HTTP client verifies the model ID and uses the OpenAI-compatible endpoint [7].
+The dispatcher sends the request, world facts and tool schemas. The model selects tools and proposes JSON, Python validates and executes, and observations inform the next reply. Limits are four tool proposals, one correction, 45 s per model call and 120 s per request.
+plan_route calls any route planner and replays the route with accepted order, terrain, budget and twist settings. simulate runs an episode with the supplied algorithm, seed, turn cap and slip, reporting outcome, cost and replans. inspect_tunnel reads the current endpoints, direction, enabled flag and charge.
+## B. Validation and Evaluation Design
+Validation rejects unknown tools or fields, malformed and duplicate-key JSON, type mismatches, invalid IDs or terrains, and out-of-range values. Simulation is capped at 200 turns. A restricted intent check can clarify an unmapped destination or refuse an unsupported simulation constraint. It may miss information omitted from otherwise valid arguments.
+The evaluation used 20 fixed requests and 30 generated cases from ten frozen templates. Direct calls use oracle arguments. Correct infeasibility, clarification and refusal can count as successes. Shadow evaluation replays recorded proposals through the first rejection, retaining basic guards and stopping before correction. It performs no fresh inference.
+## C. Dispatcher Results and Failure Cases
+@dispatcher
+Validation improved retest success from 17/20 to 19/20 and generated success from 24/30 to 27/30. Generated validated runs made 75 model calls including 21 intent checks. Direct execution made 18 and 24 adapter calls respectively. All comparable validated cost deltas were zero in the 10 official and six generated matches.
+The initial run scored 18 validated versus 17 shadow successes, with three wrong proposals and a rejected stop 99. On retest, proposals 10 and 18 required clarification and refusal. Request 19 omitted the tunnel-off flag, and the model incorrectly claimed it was off. Generated failures included three omitted tunnel constraints, while three wrong proposals were resolved by clarification. The suites recorded no invented fields. Request 14 correctly returned unreachable because one stop sits on mud.
+## D. Recorded Thought, Action and Observation
+Sense combines the request, world facts and later feedback. Reason is the recorded public Thought summary. Act validates and, when accepted, executes the proposal. The Observation feeds the next Sense input.
+Request 1 (Sense): “Plan all deliveries with A*.” Thought: “The model selected plan_route for the pending request.” Action: plan_route with algorithm=astar, accepted. Observation: solved, cost 184, 63 actions, stop order 3, 2, 4, 5, 1.
+Request 18 (Sense): “Simulate A* with seed 42 and a hard travel budget of 150.” Thought: “The model selected simulate for the pending request.” Action: proposed A*, seed 42, 200 turns, slip 0.20. Observation: “UNSUPPORTED: hard travel budget.” The intent check rejected the proposal before simulation.
+## E. Official Request Suite
+@requests
+Table VIII uses the official retest. Independent live runs can propose different calls.
+# VI. Experimental Methodology and Results
+## A. Scenario Design and Environment
+Join sorted, stripped, uppercased CMS IDs with vertical bars and append the phase6a-prefixed label and proposal index. Read the first eight SHA-256 bytes as an unsigned big-endian seed. Separate labels identify placement, slip and request randomness. The 130 generated definitions reuse the official terrain for full cities and use connected 4–5-cell-per-side crops with two or three stops for compact cases. Placements require distinct definitions, a legal spawn and a cardinal witness within 200 turns.
+@configuration
+The CPU batch used two workers on Windows 11 build 26300, AMD64 Family 25 Model 116 Stepping 1, Python 3.14.10 and NumPy 2.5.5. Replay used SciPy 1.18.1 and Matplotlib 3.11.2. perf_counter measures untraced runtime, with separate Python peak tracing. Capped timings are traced with fresh workers and a watchdog. Adversarial roots had 5 s; episodes had 30 s and 200 player turns.
+## B. Aggregation and Failure Accounting
+Continuous means use one observation per scenario with Student t intervals, x̄ ± t₀.₉₇₅,ₙ₋₁ s/√n. Paired intervals use within-scenario differences or ratios. Proportions use Wilson intervals [8]. A single observation has no continuous interval.
+All attempts contribute statuses, but cost conditions on replay-verified solutions or wins. Paired costs require both to qualify. Time and expansions include work before cutoffs. Turn-cap draws and losses are game outcomes, distinct from resource and validation failures.
+# VII. System Integration and User Interface
+Streamlit [9] offers manual route planning, rival simulation and AI dispatch. Controls include algorithms, search limits, twist flags, stop edits, seed, slip, rival and turns. Setting changes invalidate stale results. Manual tools work offline.
+Playback and JSON downloads use stamped event records. Users can edit stops, slip or twist flags and rerun for the viva. A valid stop edit and replan took 1.11 s in the archived browser check. Reset restores the official inputs.
+## A. One-Command Evidence Replay
+From the repository root, with the official inputs and preserved checkpoints present, run:
+! python run_all.py
+The default validates and replays preserved evidence and the archived screenshot. These separate commands measure a new CPU batch or run the local model. Reusing a batch name resumes checkpoints. Live execution requires LM Studio.
+! python run_all.py --batch repeat --fresh-cpu
+! python run_all.py --batch repeat --live-model
+Archived verification reports 91 passing tests and replay of all 43 Phase 6A assets. Prior independent work covered 82 non-UI tests, 67 subtests and the 43-asset replay in the recorded environment. The CPU batch and live LLM were outside that independent scope.
+% architecture | Call paths among the interface, verification tools and shared delivery model. The simulator feeds the observed state back into planning.
+% screenshot | Archived Streamlit rival simulation at turn 75 of 121. The capture shows recorded playback, the player and blocker, and controls for slip, search depth and the twist flags.
+# VIII. Ethics, Reflection and Limitations
+Recipients may get late, missing or damaged parcels. The handling surcharge prices rough landings, but real fragile goods may need a hard constraint and operator intervention when no smooth route exists. Bounded turns and explicit outcomes make incomplete attempts visible.
+Blocker interference can delay service even with protected bottlenecks. Playback exposes waiting, interference and reroutes. Operators can inspect the verified record and intervene when packages remain undelivered.
+Valid model arguments can still omit a requested constraint. Operators should review the accepted fields and replayed route before relying on the explanation. Validation rejects malformed and out-of-range inputs, and manual controls express constraints directly when clarification is needed.
+A small local model, short tactical horizon, independent perpendicular slips and a simplified grid limit generalization. Tight memory results cover compact crops and Python-traced allocations on one platform. Fragile Parcel Handling remains proposed and pending formal approval.
+# IX. Conclusion
+The custom heuristic reduced mean expansions from 7,122 to 611 at unchanged UCS cost. Weighted A* saved time while raising official cost from 184 to as much as 195. Ordered Alpha–Beta saved 74.75% of depth-5 nodes, while fixed order ran faster. Tuning raised stochastic wins from 18 to 22 of 30. Slips all triggered replanning and added 93.11 units among blocker co-wins. Dispatch validation gained ten points in both suites, with tunnel omissions persisting. The preserved records support replay of these results.
+# References
+& [1] Military College of Signals, NUST, “CS-370 Artificial Intelligence Open Ended Lab: Autonomous Delivery Agent under Uncertainty and Competition,” course handout, Fall 2026.
+& [2] Military College of Signals, NUST, “Artificial Intelligence Lab Manual,” Labs 1–8, course material.
+& [3] NumPy Developers, “Indexing on ndarrays.” https://numpy.org/doc/stable/user/basics.indexing.html
+& [4] P. E. Hart, N. J. Nilsson, and B. Raphael, “A formal basis for the heuristic determination of minimum cost paths,” IEEE Trans. Syst. Sci. Cybern., vol. 4, no. 2, pp. 100–107, 1968, doi: 10.1109/TSSC.1968.300136.
+& [5] D. E. Knuth and R. W. Moore, “An analysis of alpha-beta pruning,” Artif. Intell., vol. 6, no. 4, pp. 293–326, 1975, doi: 10.1016/0004-3702(75)90019-3.
+& [6] Qwen, “Qwen3-4B-Instruct-2507,” model card. https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507
+& [7] LM Studio, “OpenAI compatibility endpoints.” https://lmstudio.ai/docs/developer/openai-compat
+& [8] E. B. Wilson, “Probable inference, the law of succession, and statistical inference,” J. Amer. Statist. Assoc., vol. 22, no. 158, pp. 209–212, 1927, doi: 10.1080/01621459.1927.10502953.
+& [9] Streamlit, “Input widgets.” https://docs.streamlit.io/develop/api-reference/widgets
